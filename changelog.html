@@ -51,6 +51,20 @@
   </head>
   <body>
     <div class="changelog">
+      <h4>30/11/2026 - Version 5.4.4</h4>
+      <h6>Bug Fixes &amp; Improvements:</h6>
+      <ul>
+        <li>
+          Recalculating a deposit no longer taxes the payments at the store's base address;
+          each payment's total now matches the payment schedule.
+        </li>
+        <li>
+          Changing an order's total in wp-admin (such as adding shipping) no longer adds
+          item taxes to the remaining balance that aren't part of the order.
+        </li>
+        <li>Fixed a rounding error on undiscounted items when recalculating a deposit.</li>
+      </ul>
+
       <h4>17/11/2026 - Version 5.4.3</h4>
       <h6>Bug Fixes &amp; Improvements:</h6>
       <ul>

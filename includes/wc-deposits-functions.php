@@ -554,6 +554,9 @@ function wc_deposits_create_payment_schedule($order, $sorted_schedule = array())
 
 
             $partial_payment->set_customer_id($order->get_user_id());
+            // Addresses are read from the parent, so link it before taxes are calculated.
+            // Without it the tax location falls back to the store base address.
+            $partial_payment->set_parent_id($order->get_id());
 
 
             if ($partial_payments_structure === 'single') {
@@ -579,6 +582,8 @@ function wc_deposits_create_payment_schedule($order, $sorted_schedule = array())
                 $partial_payment->save();
 //                $partial_payment->recalculate_coupons();
                 $partial_payment->calculate_totals(false);
+                // The schedule is authoritative (same as checkout), taxes are already split in it.
+                $partial_payment->set_total(round(floatval($payment['total']), wc_get_price_decimals()));
                 $partial_payment->add_meta_data('_wc_deposits_partial_payment_itemized', 'yes');
 
             }
@@ -591,7 +596,6 @@ function wc_deposits_create_payment_schedule($order, $sorted_schedule = array())
             if (isset($payment['details'])) {
                 $partial_payment->add_meta_data('_wc_deposits_partial_payment_details', $payment['details']);
             }
-            $partial_payment->set_parent_id($order->get_id());
             $partial_payment->add_meta_data('is_vat_exempt', $is_vat_exempt);
             $partial_payment->add_meta_data('_wc_deposits_payment_type', $payment['type'], true);
             $partial_payment->set_currency($order->get_currency());

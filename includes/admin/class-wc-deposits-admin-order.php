@@ -174,6 +174,9 @@ class WC_Deposits_Admin_Order
                         $diff_record -= $amount;
                     }
 
+                    // Adjust the scheduled total; line items may carry taxes that are not part of it.
+                    $adjusted_total = floatval($due_payment->get_total()) + ($positive ? $amount : -$amount);
+
                     $itemized = $order->get_meta('_wc_deposits_itemized_payments') === 'yes';
                     if ($itemized) {
 
@@ -206,6 +209,7 @@ class WC_Deposits_Admin_Order
                     //prevent duplication
                     remove_action('woocommerce_order_after_calculate_totals', array($this, 'totals_recalculated_callback'), 10, 2);
                     $due_payment->calculate_totals(false);
+                    $due_payment->set_total(round($adjusted_total, wc_get_price_decimals()));
                     $due_payment->save();
 
                 }
@@ -537,7 +541,7 @@ class WC_Deposits_Admin_Order
             foreach ($order->get_items() as $item_key => $item) {
 
                 if (isset($deposit_details['items'][$item->get_id()])) {
-                    $item_discount = $item->get_subtotal() - $item->get_total();
+                    $item_discount = floatval($item->get_subtotal()) - floatval($item->get_total());
                     $item_details = $deposit_details['items'][$item->get_id()];
                     if ($item_discount !== 0.0) {
                         $division = $item->get_subtotal() == 0 ? 1 : $item->get_subtotal();
@@ -1534,7 +1538,7 @@ class WC_Deposits_Admin_Order
 
             if (!empty($deposit_meta['payment_schedule'])) {
 
-                $item_discount = $item->get_subtotal() - $item->get_total();
+                $item_discount = floatval($item->get_subtotal()) - floatval($item->get_total());
                 $count = 0;
 
 
