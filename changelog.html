@@ -51,6 +51,20 @@
   </head>
   <body>
     <div class="changelog">
+      <h4>30/11/2026 - Version 5.4.5</h4>
+      <h6>Bug Fixes &amp; Improvements:</h6>
+      <ul>
+        <li>
+          Recalculating a deposit keeps a paid deposit and its payment record (transaction,
+          refunds, notes) instead of deleting and recreating it. Any difference goes to the
+          remaining balance.
+        </li>
+        <li>
+          Recalculation is refused, with a message, when another payment has been paid,
+          authorized or refunded, or when the paid deposit exceeds the order total.
+        </li>
+      </ul>
+
       <h4>30/11/2026 - Version 5.4.4</h4>
       <h6>Bug Fixes &amp; Improvements:</h6>
       <ul>

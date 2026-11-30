@@ -353,20 +353,65 @@ class WC_Deposits_Admin_Order
             wp_die();
         }
 
-        WC_Deposits_Admin_Order::recalculate_deposit_for_order($order, $data);
+        $result = WC_Deposits_Admin_Order::recalculate_deposit_for_order($order, $data);
+
+        if (is_wp_error($result)) {
+            wp_send_json_error($result->get_error_message());
+        }
 
         wp_send_json_success(array());
         wp_die();
     }
 
     /**
+     * Find the paid deposit that has to survive a recalculation. Paid payments hold the gateway
+     * record (transaction, refunds, notes), so they are never deleted and recreated.
+     * @param $order \WC_Order
+     * @return \WC_Order|null|\WP_Error paid deposit, null when nothing is paid, error when recalculating is unsafe
+     */
+    static function get_paid_deposit_for_recalculation($order)
+    {
+        $paid_deposit = null;
+
+        foreach (wcdp_get_order_partial_payments($order->get_id()) as $payment) {
+
+            if (floatval($payment->get_total()) <= 0) continue;
+
+            $settled = $payment->get_date_paid() || $payment->has_status(array('completed', 'processing', 'refunded'));
+            $authorized = $payment->has_status('on-hold') && $payment->get_transaction_id();
+            if (!$settled && !$authorized) continue;
+
+            $is_paid_deposit = $payment->get_meta('_wc_deposits_payment_type', true) === 'deposit'
+                && $payment->has_status(array('completed', 'processing'));
+
+            if (!$is_paid_deposit || $paid_deposit) {
+                return new \WP_Error('wcdp_payment_locked', sprintf(
+                    /* translators: %s: payment number */
+                    esc_html__('The deposit was not recalculated because payment #%s has already been paid, authorized or refunded. Recalculating would delete its payment record.', 'woocommerce-deposits'),
+                    $payment->get_order_number()
+                ));
+            }
+            $paid_deposit = $payment;
+        }
+
+        if ($paid_deposit && floatval($paid_deposit->get_total()) > floatval($order->get_total())) {
+            return new \WP_Error('wcdp_deposit_exceeds_total', esc_html__('The deposit was not recalculated because the deposit already paid is more than the order total.', 'woocommerce-deposits'));
+        }
+
+        return $paid_deposit;
+    }
+
+    /**
      * Recalculate deposit values for order based on populated data
      * @param $order \WC_Order
      * @param $data
-     * @return void
+     * @return true|\WP_Error
      */
     static function recalculate_deposit_for_order($order, $data)
     {
+        $paid_deposit = self::get_paid_deposit_for_recalculation($order);
+        if (is_wp_error($paid_deposit)) return $paid_deposit;
+
         do_action('wc_deposits_before_recalculate_deposit_for_order', $order->get_id(), $data);
         $taxes_handling = empty($data['taxes']) ? get_option('wc_deposits_taxes_handling', 'split') : $data['taxes'];
         $fees_handling = empty($data['fees']) ? get_option('wc_deposits_fees_handling', 'split') : $data['fees'];
@@ -525,8 +570,8 @@ class WC_Deposits_Admin_Order
         add_filter('woocommerce_email_enabled_customer_partially_paid', '__return_false', 99);
         add_filter('woocommerce_email_enabled_partial_payment', '__return_false', 99);
 
-        wc_deposits_delete_current_schedule($order);
-        if (is_numeric($total_deposit) && $total_deposit < floatval($order->get_total())) {
+        wc_deposits_delete_current_schedule($order, $paid_deposit ? array($paid_deposit->get_id()) : array());
+        if ($paid_deposit || (is_numeric($total_deposit) && $total_deposit < floatval($order->get_total()))) {
 
             $order->update_meta_data('_wc_deposits_order_has_deposit', 'yes');
 
@@ -562,6 +607,23 @@ class WC_Deposits_Admin_Order
             );
 
 
+            if ($paid_deposit) {
+                $paid_amount = round(floatval($paid_deposit->get_total()), wc_get_price_decimals());
+                $deposit_data['id'] = $paid_deposit->get_id();
+                $deposit_data['total'] = $paid_amount;
+                $partial_payments_schedule = self::fit_schedule_to_balance($partial_payments_schedule, round($order->get_total() - $paid_amount, wc_get_price_decimals()));
+
+                if (abs($paid_amount - $total_deposit) >= 0.005) {
+                    $order->add_order_note(sprintf(
+                        /* translators: 1: paid amount 2: calculated deposit */
+                        esc_html__('Deposit recalculated. The deposit was already paid (%1$s), so the calculated deposit of %2$s was not applied and the difference went to the remaining balance.', 'woocommerce-deposits'),
+                        wp_strip_all_tags(wc_price($paid_amount, array('currency' => $order->get_currency()))),
+                        wp_strip_all_tags(wc_price($total_deposit, array('currency' => $order->get_currency())))
+                    ));
+                }
+                $total_deposit = $paid_amount;
+            }
+
             $partial_payments_schedule = array('deposit' => $deposit_data) + $partial_payments_schedule;
 
             $schedule = wc_deposits_create_payment_schedule($order, $partial_payments_schedule);
@@ -595,6 +657,42 @@ class WC_Deposits_Admin_Order
 
         do_action('wc_deposits_after_recalculate_deposit_for_order', $order->get_id(), $data);
 
+        return true;
+    }
+
+    /**
+     * Make the unpaid payments add up to the balance left after a paid deposit
+     * @param $schedule array
+     * @param $balance float
+     * @return array
+     */
+    static function fit_schedule_to_balance($schedule, $balance)
+    {
+        if (empty($schedule)) {
+            if ($balance <= 0) return $schedule;
+            $title = get_option('wc_deposits_second_payment_text');
+            return array(array(
+                'details' => array('items' => array()),
+                'type' => 'partial_payment',
+                'title' => empty($title) ? esc_html__('Future Payments', 'woocommerce-deposits') : esc_html($title),
+                'timestamp' => 'unlimited',
+                'total' => $balance,
+                'adjustment' => $balance,
+            ));
+        }
+
+        $difference = round($balance - array_sum(array_column($schedule, 'total')), wc_get_price_decimals());
+
+        // take it from the last payment first, moving back only when that payment would go below zero
+        foreach (array_reverse(array_keys($schedule)) as $key) {
+            if ($difference == 0) break;
+            $applied = max($difference, -floatval($schedule[$key]['total']));
+            $schedule[$key]['total'] = round($schedule[$key]['total'] + $applied, wc_get_price_decimals());
+            $schedule[$key]['adjustment'] = $applied;
+            $difference = round($difference - $applied, wc_get_price_decimals());
+        }
+
+        return $schedule;
     }
 
     /**

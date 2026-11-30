@@ -180,6 +180,9 @@ jQuery(document).ready(function ($) {
                 wcdp_recalculate_modal.unblockOrderItems();
                 $("#_order_deposit").remove();
                 location.reload();
+              } else {
+                wcdp_recalculate_modal.unblockOrderItems();
+                if (response.data) window.alert(response.data);
               }
             },
           });

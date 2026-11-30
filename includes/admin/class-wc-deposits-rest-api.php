@@ -147,7 +147,11 @@ class WC_Deposits_Rest_Api
         }
 
 
-        WC_Deposits_Admin_Order::recalculate_deposit_for_order($order, $data);
+        $result = WC_Deposits_Admin_Order::recalculate_deposit_for_order($order, $data);
+
+        if (is_wp_error($result)) {
+            return rest_ensure_response(array('success' => false, 'message' => $result->get_error_message()));
+        }
 
         return rest_ensure_response(array('success' => true));
     }

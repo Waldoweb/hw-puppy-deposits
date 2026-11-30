@@ -512,10 +512,17 @@ function wc_deposits_get_product_available_plans($product_id)
     return apply_filters('wc_deposits_product_deposit_available_plans', $plans, $product_id);
 }
 
-function wc_deposits_delete_current_schedule($order)
+/**
+ * @param WC_Order $order
+ * @param int[] $keep_ids payments that must not be deleted (they hold a gateway record)
+ */
+function wc_deposits_delete_current_schedule($order, $keep_ids = array())
 {
 
-    $payments = wcdp_get_order_partial_payments($order->get_id());
+    $keep_ids = array_map('absint', $keep_ids);
+    $payments = array_filter(wcdp_get_order_partial_payments($order->get_id()), function ($payment) use ($keep_ids) {
+        return !in_array(absint($payment->get_id()), $keep_ids, true);
+    });
 
     // Public API — Automattic\WooCommerce\Internal\* is explicitly not a stable contract.
     $hpos_enabled = \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
@@ -546,6 +553,9 @@ function wc_deposits_create_payment_schedule($order, $sorted_schedule = array())
         $partial_payments_structure = apply_filters('wc_deposits_partial_payments_structure', get_option('wc_deposits_partial_payments_structure', 'single'), 'order');
 
         foreach ($sorted_schedule as $partial_key => $payment) {
+
+            // already exists (a paid deposit kept during recalculation), leave it untouched
+            if (!empty($payment['id'])) continue;
 
             $partial_payment = new WCDP_Payment();
 
@@ -581,6 +591,13 @@ function wc_deposits_create_payment_schedule($order, $sorted_schedule = array())
                 Wc_Deposits_Admin_order::create_partial_payment_items($partial_payment, $order, $payment['details']);
                 $partial_payment->save();
 //                $partial_payment->recalculate_coupons();
+                if (!empty($payment['adjustment'])) {
+                    $adjustment = new WC_Order_Item_Fee();
+                    $adjustment->set_name(apply_filters('wc_deposits_partial_payment_adjustment_title', esc_html__('Amount adjustment', 'woocommerce-deposits'), $partial_payment));
+                    $adjustment->set_tax_status('none');
+                    $adjustment->set_total($payment['adjustment']);
+                    $partial_payment->add_item($adjustment);
+                }
                 $partial_payment->calculate_totals(false);
                 // The schedule is authoritative (same as checkout), taxes are already split in it.
                 $partial_payment->set_total(round(floatval($payment['total']), wc_get_price_decimals()));
